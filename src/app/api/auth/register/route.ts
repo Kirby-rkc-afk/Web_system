@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { hashPassword, setSessionCookie } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidEmail } from "@/lib/validators";
+import { sendEmail, isEmailConfigured } from "@/lib/email";
+import { welcomeEmail } from "@/lib/email-templates";
 
 export async function POST(req: NextRequest) {
   try {
@@ -81,6 +83,16 @@ export async function POST(req: NextRequest) {
       role: user.role,
       fingerprint: user.passwordHash.slice(0, 16),
     });
+
+    // Send welcome email asynchronously
+    if (isEmailConfigured()) {
+      const emailHtml = welcomeEmail({ name: user.name });
+      sendEmail({
+        to: user.email,
+        subject: `Welcome to ${"BAG'Oliya"}!`,
+        html: emailHtml,
+      }).catch((err) => console.error("[Email] Welcome email failed:", err));
+    }
 
     return NextResponse.json(
       {

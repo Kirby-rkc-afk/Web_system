@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, serializeJson } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { deriveParentOrderStatus, ORDER_TRANSITIONS } from "@/lib/validators";
+import { sendEmail, isEmailConfigured } from "@/lib/email";
+import { orderShippedEmail, orderDeliveredEmail } from "@/lib/email-templates";
 
 export async function PATCH(
   req: NextRequest,
@@ -88,6 +90,52 @@ export async function PATCH(
 
       return updatedOrder;
     });
+
+    // Send emails asynchronously for Shipped/Delivered
+    if (isEmailConfigured() && ["Shipped", "Delivered"].includes(nextStatus)) {
+      const customer = await db.user.findUnique({
+        where: { id: updated.customerId },
+        select: { email: true, name: true },
+      });
+
+      if (customer?.email) {
+        if (nextStatus === "Shipped") {
+          // Get shipment info if available
+          const shipment = await db.shipment.findFirst({
+            where: { orderId: updated.id },
+            select: { trackingNumber: true, courierName: true, proofOfDeliveryUrl: true },
+          });
+
+          const emailHtml = orderShippedEmail({
+            orderId: updated.id,
+            customerName: customer.name,
+            items: updated.items.map((i) => ({ name: i.name, qty: i.quantity })),
+            trackingNumber: shipment?.trackingNumber ?? undefined,
+            trackingUrl: shipment?.trackingNumber
+              ? `https://www.jtexpress.ph/track/${shipment.trackingNumber}`
+              : undefined,
+            courier: shipment?.courierName ?? undefined,
+          });
+
+          sendEmail({
+            to: customer.email,
+            subject: `Your Order Shipped — ${updated.id}`,
+            html: emailHtml,
+          }).catch((err) => console.error("[Email] Shipped notification failed:", err));
+        } else if (nextStatus === "Delivered") {
+          const emailHtml = orderDeliveredEmail({
+            orderId: updated.id,
+            customerName: customer.name,
+          });
+
+          sendEmail({
+            to: customer.email,
+            subject: `Order Delivered — ${updated.id}`,
+            html: emailHtml,
+          }).catch((err) => console.error("[Email] Delivered notification failed:", err));
+        }
+      }
+    }
 
     return NextResponse.json(serializeJson({ order: updated }));
   } catch (error) {

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db, serializeJson } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { sendEmail, isEmailConfigured } from "@/lib/email";
+import { orderCancelledEmail } from "@/lib/email-templates";
 
 export async function POST(
   _req: NextRequest,
@@ -65,6 +67,32 @@ export async function POST(
 
       return updatedOrder;
     });
+
+    // Send cancellation email
+    if (isEmailConfigured()) {
+      const customer = await db.user.findUnique({
+        where: { id: cancelled.customerId },
+        select: { email: true, name: true },
+      });
+
+      if (customer?.email) {
+        const refundNote = cancelled.payment !== "Cash on Delivery"
+          ? "Your online payment will be refunded to your original payment method within 5–10 business days."
+          : undefined;
+
+        const emailHtml = orderCancelledEmail({
+          orderId: cancelled.id,
+          customerName: customer.name,
+          refundNote,
+        });
+
+        sendEmail({
+          to: customer.email,
+          subject: `Order Cancelled — ${cancelled.id}`,
+          html: emailHtml,
+        }).catch((err) => console.error("[Email] Cancellation notification failed:", err));
+      }
+    }
 
     return NextResponse.json(serializeJson({ order: cancelled }));
   } catch (error) {

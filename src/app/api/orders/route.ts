@@ -7,6 +7,12 @@ import {
   isValidDeliveryTier,
   type PerishableItemLike,
 } from "@/lib/modules/perishability";
+import { sendEmail, isEmailConfigured } from "@/lib/email";
+import {
+  orderConfirmationEmail,
+  sellerNewOrderEmail,
+} from "@/lib/email-templates";
+import { DELIVERY_TIER_LABELS } from "@/lib/modules/perishability";
 
 export async function POST(req: NextRequest) {
   const actor = await getCurrentUser();
@@ -181,6 +187,73 @@ export async function POST(req: NextRequest) {
 
       return order;
     });
+
+    // Send emails asynchronously (don't block response)
+    if (isEmailConfigured()) {
+      const customerEmailHtml = orderConfirmationEmail({
+        orderId: createdOrder.id,
+        customerName: actor.name,
+        items: createdOrder.items.map((i) => ({
+          name: i.name,
+          qty: i.quantity,
+          price: Number(i.unitPrice),
+        })),
+        total: Number(createdOrder.total),
+        deliveryTier: createdOrder.deliveryTier,
+        deliveryLabel: DELIVERY_TIER_LABELS[createdOrder.deliveryTier as keyof typeof DELIVERY_TIER_LABELS] || createdOrder.deliveryTier,
+      });
+
+      sendEmail({
+        to: actor.email,
+        subject: `Order Confirmed — ${createdOrder.id}`,
+        html: customerEmailHtml,
+      }).catch((err) => console.error("[Email] Order confirmation failed:", err));
+
+      // Group items by seller and send seller notifications
+      const sellerMap = new Map<string, { name: string; shopName: string; items: typeof createdOrder.items }>();
+      for (const item of createdOrder.items) {
+        const existing = sellerMap.get(item.sellerId);
+        if (existing) {
+          existing.items.push(item);
+        } else {
+          // Fetch seller info
+          const seller = await db.creator.findUnique({ where: { sellerId: item.sellerId } });
+          sellerMap.set(item.sellerId, {
+            name: seller?.name || "Artisan",
+            shopName: seller?.shopName || "Studio",
+            items: [item],
+          });
+        }
+      }
+
+      for (const [sellerId, data] of sellerMap) {
+        const sellerUser = await db.user.findFirst({
+          where: { creator: { sellerId } },
+          select: { email: true },
+        });
+        if (sellerUser?.email) {
+          const sellerEmailHtml = sellerNewOrderEmail({
+            sellerName: data.name,
+            shopName: data.shopName,
+            orderId: createdOrder.id,
+            items: data.items.map((i) => ({
+              name: i.name,
+              qty: i.quantity,
+              price: Number(i.unitPrice),
+            })),
+            total: Number(createdOrder.total),
+            deliveryTier: createdOrder.deliveryTier,
+            deliveryLabel: DELIVERY_TIER_LABELS[createdOrder.deliveryTier as keyof typeof DELIVERY_TIER_LABELS] || createdOrder.deliveryTier,
+          });
+
+          sendEmail({
+            to: sellerUser.email,
+            subject: `New Order for ${data.shopName} — ${createdOrder.id}`,
+            html: sellerEmailHtml,
+          }).catch((err) => console.error("[Email] Seller notification failed:", err));
+        }
+      }
+    }
 
     return NextResponse.json(serializeJson({ order: createdOrder }), {
       status: 201,

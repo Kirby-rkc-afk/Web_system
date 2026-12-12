@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -24,6 +24,18 @@ interface CartLine {
   quantity: number;
 }
 
+const PAYMENT_METHODS = [
+  { value: "Cash on Delivery", label: "Cash on Delivery (COD)" },
+  { value: "gcash", label: "GCash" },
+  { value: "card", label: "Credit / Debit Card" },
+  { value: "grab_pay", label: "GrabPay" },
+  { value: "paymaya", label: "Maya (PayMaya)" },
+  { value: "billease", label: "BillEase (Installments)" },
+  { value: "online_banking", label: "Online Banking" },
+] as const;
+
+type PaymentMethodValue = typeof PAYMENT_METHODS[number]["value"];
+
 export default function CartPage() {
   const router = useRouter();
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -36,9 +48,11 @@ export default function CartPage() {
   const [province, setProvince] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [deliveryTier, setDeliveryTier] = useState<DeliveryTier>("COURIER");
-  const [payment, setPayment] = useState("Cash on Delivery");
+  const [payment, setPayment] = useState<PaymentMethodValue>("Cash on Delivery");
   const [error, setError] = useState("");
   const [placing, setPlacing] = useState(false);
+  const [paymongoLoading, setPaymongoLoading] = useState(false);
+  const paymongoScriptLoaded = useRef(false);
 
   useEffect(() => {
     fetch("/api/state")
@@ -54,41 +68,120 @@ export default function CartPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  // Load PayMongo.js script
+  useEffect(() => {
+    if (paymongoScriptLoaded.current) return;
+    const script = document.createElement("script");
+    script.src = "https://js.paymongo.com/v1";
+    script.async = true;
+    script.onload = () => { paymongoScriptLoaded.current = true; };
+    script.onerror = () => { console.error("Failed to load PayMongo.js"); };
+    document.head.appendChild(script);
+    return () => { document.head.removeChild(script); };
+  }, []);
+
   const productMap = new Map(products.map((p) => [p.id, p]));
   const cartProducts = cart.map((c) => productMap.get(c.id)).filter((p): p is Product => Boolean(p));
   const { allowed: allowedTiers, blockedReasons } = computeAllowedDeliveryTiers(cartProducts);
-  const effectiveTier = allowedTiers.includes(deliveryTier)
-    ? deliveryTier
-    : (allowedTiers[0] ?? "PICKUP");
+  const effectiveTier = allowedTiers.includes(deliveryTier) ? deliveryTier : (allowedTiers[0] ?? "PICKUP");
   const total = cart.reduce((sum, line) => {
     const p = productMap.get(line.id);
     if (!p) return sum;
     return sum + Number(p.salePrice ?? p.price) * line.quantity;
   }, 0);
 
+  const isOnlinePayment = payment !== "Cash on Delivery";
+
+  async function createOrder(extraBody: Record<string, unknown> = {}) {
+    const res = await fetch("/api/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: cart.map((c) => ({ productId: c.id, quantity: c.quantity })),
+        deliveryTier: effectiveTier,
+        payment,
+        shipping: { phone, address, city, province, postalCode },
+        ...extraBody,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? "Checkout failed.");
+    return data;
+  }
+
+  async function createPaymentIntent(orderId: string) {
+    const res = await fetch("/api/payments/intent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderId, paymentMethod: payment }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? "Could not create payment.");
+    return data;
+  }
+
+  async function handleOnlinePayment() {
+    if (!paymongoScriptLoaded.current || !(window as any).PayMongo) {
+      setError("Payment system loading... please wait a moment and try again.");
+      return;
+    }
+
+    setError("");
+    setPaymongoLoading(true);
+
+    try {
+      // 1. Create order first
+      const orderData = await createOrder();
+      const orderId = orderData.order.id;
+
+      // 2. Create payment intent
+      const intentData = await createPaymentIntent(orderId);
+      const { paymentIntentId, clientKey } = intentData;
+
+      // 3. Open PayMongo checkout
+      const PayMongo = (window as any).PayMongo;
+      const checkout = PayMongo.checkout({
+        paymentIntentId,
+        clientKey,
+        onSuccess: async () => {
+          // Payment succeeded - webhook will handle order updates
+          // Poll for order status or redirect
+          router.push(`/orders?paid=1&order=${orderId}`);
+          router.refresh();
+        },
+        onFailure: (err: any) => {
+          console.error("PayMongo checkout error:", err);
+          setError("Payment failed or cancelled. Please try again.");
+        },
+        onCancel: () => {
+          setError("Payment cancelled. Your order is still pending (COD).");
+        },
+      });
+
+      checkout.open();
+    } catch (err) {
+      console.error("Online payment error:", err);
+      setError(err instanceof Error ? err.message : "Payment setup failed.");
+    } finally {
+      setPaymongoLoading(false);
+    }
+  }
+
   async function placeOrder(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+
+    if (isOnlinePayment) {
+      await handleOnlinePayment();
+      return;
+    }
+
     setPlacing(true);
     try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: cart.map((c) => ({ productId: c.id, quantity: c.quantity })),
-          deliveryTier: effectiveTier,
-          payment,
-          shipping: { phone, address, city, province, postalCode },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Checkout failed.");
-        return;
-      }
+      const data = await createOrder();
       router.push("/orders");
-    } catch {
-      setError("Network error during checkout.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network error during checkout.");
     } finally {
       setPlacing(false);
     }
@@ -215,14 +308,31 @@ export default function CartPage() {
                 </div>
               </>
             )}
-            <select
-              className="input"
-              value={payment}
-              onChange={(e) => setPayment(e.target.value)}
-            >
-              <option value="Cash on Delivery">Cash on Delivery</option>
-              <option value="GCash / PayMongo">GCash / PayMongo</option>
-            </select>
+
+            <div style={{ marginTop: 8 }}>
+              <label style={{ display: "block", fontSize: "0.9rem", marginBottom: 8, fontWeight: 500 }}>
+                Payment Method
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8 }}>
+                {PAYMENT_METHODS.map((method) => (
+                  <button
+                    key={method.value}
+                    type="button"
+                    className={`btn ${payment === method.value ? "btn-primary" : "btn-outline"}`}
+                    style={{ padding: "10px 12px", fontSize: "0.85rem", textAlign: "left" }}
+                    onClick={() => setPayment(method.value)}
+                    disabled={placing || paymongoLoading}
+                  >
+                    {method.label}
+                  </button>
+                ))}
+              </div>
+              {isOnlinePayment && (
+                <p style={{ margin: "8px 0 0", fontSize: "0.8rem", color: "var(--muted)" }}>
+                  Secure payment via PayMongo. You&apos;ll be redirected to complete payment.
+                </p>
+              )}
+            </div>
 
             {error && (
               <div
@@ -237,8 +347,14 @@ export default function CartPage() {
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary" disabled={placing}>
-              {placing ? "Placing Order..." : "Confirm Order"}
+            <button type="submit" className="btn btn-primary" disabled={placing || paymongoLoading} style={{ marginTop: 8 }}>
+              {paymongoLoading
+                ? "Opening Payment..."
+                : placing
+                  ? "Placing Order..."
+                  : isOnlinePayment
+                    ? "Pay Now"
+                    : "Confirm Order"}
             </button>
           </form>
         </div>
