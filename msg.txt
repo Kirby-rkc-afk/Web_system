@@ -1,1 +1,1 @@
-'Fix fonts, add missing pages, mobile bottom nav safe-area, dark mode toggle'  
+'Header: PHP-exact structure, colors, nav, search, announcement bar'  

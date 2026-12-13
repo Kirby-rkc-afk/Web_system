@@ -164,8 +164,27 @@ svg.icon {
 
 /* Layout */
 .container {
-  width: min(1320px, calc(100% - 112px));
+  width: min(1320px, 100%);
   margin-inline: auto;
+  padding-inline: 56px;
+}
+
+@media (max-width: 1150px) {
+  .container {
+    padding-inline: 32px;
+  }
+}
+
+@media (max-width: 900px) {
+  .container {
+    padding-inline: 24px;
+  }
+}
+
+@media (max-width: 600px) {
+  .container {
+    padding-inline: 16px;
+  }
 }
 
 .skip-link {
@@ -194,25 +213,35 @@ svg.icon {
   display: none !important;
 }
 
-/* Announcement Bar */
+/* Announcement Bar - single line, subtle */
 .announcement {
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
-  gap: 16px;
-  padding: 8px 56px;
+  gap: 24px;
+  padding: 6px 56px;
   background: var(--brown);
-  color: #f6eddf;
+  color: var(--announcement-text, #f6eddf);
   font-size: 10px;
   letter-spacing: 1px;
 }
 
 .announcement-note {
-  color: #dfcbb4;
+  color: var(--announcement-note, #dfcbb4);
 }
 
-.announcement-note span {
-  padding-left: 12px;
+[data-theme="dark"] .announcement {
+  background: var(--ink);
+  --announcement-text: var(--cream);
+  --announcement-note: var(--gold);
+}
+
+@media (max-width: 600px) {
+  .announcement {
+    padding: 6px 16px;
+    font-size: 9px;
+    flex-wrap: wrap;
+  }
 }
 
 /* Header */

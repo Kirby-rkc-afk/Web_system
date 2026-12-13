@@ -17,10 +17,9 @@ export function Header() {
 
   return (
     <>
-      {/* Announcement Bar - PHP exact */}
+      {/* Announcement Bar - simplified */}
       <div className="announcement" role="status" aria-live="polite">
         <span>Rooted in tradition. Made for your everyday.</span>
-        <span className="announcement-note">A celebration of Filipino craft <span aria-hidden="true">✦</span></span>
       </div>
 
       <header className="site-header" role="banner">
