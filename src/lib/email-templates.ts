@@ -369,3 +369,38 @@ export function passwordChangedEmail({
     `,
   });
 }
+
+export function renderContactFormEmail({
+  name,
+  email,
+  subject,
+  message,
+}: {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}) {
+  return layout({
+    title: `Contact Form: ${subject}`,
+    preheader: `New message from ${name} (${email})`,
+    children: `
+      <h2 style="margin:0 0 16px;font-family:Georgia,serif;font-size:22px;color:#2c2019;">New Contact Form Submission</h2>
+      <p style="margin:0 0 16px;color:#6e5b4e;font-size:15px;">Received via the website contact form.</p>
+
+      <div style="background:#f2ece3;border:1px solid #e4d9cb;border-radius:12px;padding:16px;margin-bottom:24px;">
+        <p style="margin:0 0 8px;font-size:13px;color:#6e5b4e;"><strong>Name:</strong> ${name}</p>
+        <p style="margin:0 0 8px;font-size:13px;color:#6e5b4e;"><strong>Email:</strong> ${email}</p>
+        <p style="margin:0 0 8px;font-size:13px;color:#6e5b4e;"><strong>Subject:</strong> ${subject}</p>
+        <p style="margin:0;font-size:13px;color:#6e5b4e;"><strong>Message:</strong></p>
+        <p style="margin:8px 0 0;font-size:14px;color:#2c2019;white-space:pre-wrap;">${message}</p>
+      </div>
+
+      <div style="text-align:center;margin-bottom:24px;">
+        ${button({ url: `mailto:${email}?subject=Re:%20${encodeURIComponent(subject)}`, label: "Reply to ${name}", variant: "primary" })}
+      </div>
+
+      <p style="margin:0;font-size:13px;color:#6e5b4e;">This message was sent from the BAG'Oliya contact form.</p>
+    `,
+  });
+}
